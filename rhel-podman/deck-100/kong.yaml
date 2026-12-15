@@ -211,6 +211,32 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
+# --- kong-admin: the ONLY way to reach the Admin API (password-protected). DO NOT REMOVE.
+# The real Admin API listens on 127.0.0.1:8001 inside the container and port 8001 is not
+# published (an open :8001 was reachable by SSRF). This route proxies Kong to itself, behind
+# basic-auth. It answers only for Host localhost / kong-admin-mikec.cropseyit.com (neither is in
+# Cloudflare). Deleting it from this file locks decK out: recovery would need
+# `sudo podman exec` into the container. See ../kong-rhel-100.md "Admin API lockdown".
+- name: kong-admin
+  url: http://127.0.0.1:8001
+  routes:
+  - name: kong-admin
+    hosts: [localhost, kong-admin-mikec.cropseyit.com]
+    paths: [/kong-admin]
+    strip_path: true
+    protocols: [http]
+    plugins:
+    - name: basic-auth
+      config:
+        hide_credentials: true
+
+consumers:
+- username: kong-admin
+  basicauth_credentials:
+  - username: kong-admin
+    # Secret: never commit it. kong-config.sh reads /opt/kong/kong-admin-password (root 600).
+    password: ${{ env "DECK_KONG_ADMIN_PASSWORD" }}
+
 # Global plugins (every request through this gateway).
 plugins:
 # Noname API Security. The CODE comes from the kong-noname:<kong>-<plugin> image

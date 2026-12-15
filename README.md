@@ -15,6 +15,11 @@ which targets Rocky Linux (RHEL-family) with rootful Podman. This repo adds:
 | **192.168.1.100** (`hv-rocky-linux-3`) | Rocky Linux 9.8 + Podman 5.8.2 | [`kong.md`](kong.md) + Noname, converted to YAML + Noname image on 10-30 ([`rhel-podman/kong-rhel-100.md`](rhel-podman/kong-rhel-100.md)) | [`rhel-podman/deck-100/kong.yaml`](rhel-podman/deck-100/kong.yaml) |
 | **192.168.1.103** (`hv-rocky-linux-6`) | Rocky Linux 10.2 + Podman 5.8.2 | [`kong.md`](kong.md) (notes: [`rhel-podman/kong-rhel-103-deployment.md`](rhel-podman/kong-rhel-103-deployment.md)) | [`rhel-podman/deck/kong.yaml`](rhel-podman/deck/kong.yaml) |
 
+**Admin API on .100 is locked (2026-12-14):** loopback-only inside the container, port 8001 not
+published, admin only through the password-protected `/kong-admin` route
+([details](rhel-podman/kong-rhel-100.md#admin-api-lockdown-2026-12-14)). An open `:8001` was
+reachable via SSRF. Don't publish 8001 on a gateway that apps or the internet can reach.
+
 All three run Kong 3.6.1 in DB mode (Postgres 16), proxy on `:80` and Admin API on `:8001`,
 with the same 9 services / 9 routes / 9 rate limits. Each gateway has **its own
 `kong.yaml`**, so a change applied on one does not touch the others.

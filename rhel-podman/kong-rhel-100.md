@@ -14,6 +14,10 @@ changes, to:
 Jenkins on this host (`:8080`, under **Docker**, separate from Kong's Podman) was not
 touched.
 
+> **Admin API is locked (2026-12-14).** Port `8001` is **not** reachable from the network any
+> more. Use `./kong-config.sh` (it logs in for you) or the `/kong-admin` route with the
+> password. Steps and why: [Admin API lockdown](#admin-api-lockdown-2026-12-14).
+
 ## Before → after
 
 | | Before | After |
@@ -25,7 +29,7 @@ touched.
 | Noname instance | global, created with `curl POST /plugins` | same record, now declared in YAML as `- name: nonamesecurity` |
 | Config content | 9 services, 9 routes, 9 rate limits + global `nonamesecurity` | **identical** (decK diff 0 / 0 / 0) |
 
-Unchanged: Postgres container `kong-db` + volume, network `kongnet`, ports `80`/`8001`, DB
+Unchanged: Postgres container `kong-db` + volume, network `kongnet`, ports `80`/`8001` (8001 was closed on 2026-12-14, see [Admin API lockdown](#admin-api-lockdown-2026-12-14)), DB
 password in `/opt/kong/kong-db-password` (root, 600), `podman-restart.service` enabled
 (containers come back at boot). SELinux is **disabled** and firewalld **inactive** on this
 host, as they were before.
@@ -102,8 +106,13 @@ cd rhel-podman/deck-100
 ./kong-config.sh apply         # backs up to ~/kong-backups, asks y/N, syncs
 ```
 
-Or apply from .98 directly once decK is installed there:
-`KONG_ADDR=http://192.168.1.100:8001 rhel-podman/deck-100/kong-config.sh diff`.
+Run it **on .100**. Port `8001` is closed, so `KONG_ADDR=http://192.168.1.100:8001` from
+another host no longer works (see [Admin API lockdown](#admin-api-lockdown-2026-12-14)).
+
+> **Warning:** live Kong on .100 has drifted from this `kong.yaml` (route hosts, rate limits,
+> `-mikec` routes, `litellm-mikec`, `pentest-*` consumers). `diff` first and read every
+> `deleting` line. The safe way to change live Kong is: `kong-config.sh backup` → edit that
+> dump → `KONG_YAML=<dump> ./kong-config.sh diff` → `apply`.
 
 ## Rebuilding the Noname image (new plugin version, or a `schema.lua` change)
 
@@ -135,7 +144,7 @@ cd ~/kong_withDB_install_with_noname_integration_ubuntu_docker/rhel-podman/deck-
 ```
 
 **New integration profile** (not just a new version): the instance in Postgres keeps the old
-`NN_SOURCE_INDEX`/`NN_SOURCE_KEY`. After step 3, `curl -s -X DELETE localhost:8001/plugins/<id>`
+`NN_SOURCE_INDEX`/`NN_SOURCE_KEY`. After step 3, `curl -s -u "kong-admin:$(sudo cat /opt/kong/kong-admin-password)" -X DELETE http://localhost/kong-admin/plugins/<id>`
 for the `nonamesecurity` instance, then `./kong-config.sh apply` to create it again with the
 new values. Details in the Ubuntu guide's *Updating* section.
 
@@ -170,3 +179,88 @@ about 70 s, and a normal switch took about 10 s.
 | `~/kong_withDB_install_with_noname_integration_ubuntu_docker/` | this repo, which the YAML is applied from |
 
 Never push the `kong-noname` image, and never commit the plugin folder or the backups.
+
+## Admin API lockdown (2026-12-14)
+
+**Why.** The Admin API (`:8001`) had **no password** and was published on `0.0.0.0`. An SSRF
+in one of the apps behind Kong could reach it from the inside and reconfigure the gateway.
+Kong OSS has no Admin API password option (RBAC is Enterprise only), so:
+
+| | Before | After |
+|---|---|---|
+| `KONG_ADMIN_LISTEN` | `0.0.0.0:8001` | **`127.0.0.1:8001`** (loopback inside the container) |
+| Port 8001 on the host | published (`-p 8001:8001`) | **not published** |
+| How to administer | `curl localhost:8001` / `deck` | **`./kong-config.sh`**, or the `/kong-admin` route with basic-auth |
+| decK | `deck --kong-addr http://localhost:8001` | `kong-config.sh` (adds the password itself) |
+
+**The admin route** (declared in [`deck-100/kong.yaml`](deck-100/kong.yaml), do not remove it):
+
+- service `kong-admin` → `http://127.0.0.1:8001` (Kong proxies to its own Admin API)
+- route `kong-admin`: path `/kong-admin` (stripped), hosts `localhost` and
+  `kong-admin-mikec.cropseyit.com` only. Neither host is in Cloudflare, and a request to
+  `http://192.168.1.100/` (IP as host) gets 404.
+- plugin `basic-auth` on the route (`hide_credentials: true`), consumer `kong-admin`
+- password: `/opt/kong/kong-admin-password` on .100 (root, 600). It is **never** in this repo.
+  `kong-config.sh` passes it to decK as `DECK_KONG_ADMIN_PASSWORD`.
+
+**Use it:**
+
+```bash
+# on .100
+cd ~/kong_withDB_install_with_noname_integration_ubuntu_docker/rhel-podman/deck-100
+./kong-config.sh diff
+curl -s -u "kong-admin:$(sudo cat /opt/kong/kong-admin-password)" http://localhost/kong-admin/status
+
+# from another LAN host
+curl -s -u kong-admin:<password> -H 'Host: kong-admin-mikec.cropseyit.com' http://192.168.1.100/kong-admin/status
+```
+
+Expected:
+
+| Request | Result |
+|---|---|
+| `curl http://192.168.1.100:8001/` from any other host | connection refused |
+| `/kong-admin/...` with no password, or the wrong one | `401` |
+| `/kong-admin/status` with the password | `200` + JSON |
+| `https://crapi.cropseyit.com/kong-admin/status` (public) | `404` (the route only matches its own hosts) |
+
+**Keep it locked:**
+
+- [`kong-recreate-podman.sh`](kong-recreate-podman.sh) always runs Kong with
+  `KONG_ADMIN_LISTEN=127.0.0.1:8001` and **no** `-p 8001:8001`, and checks health with
+  `podman exec kong kong health`. Do not add the port back.
+- The older guides ([`../kong.md`](../kong.md), [`../noname_kong_install.md`](../noname_kong_install.md))
+  still show `-p 8001:8001`. On .100, use `kong-recreate-podman.sh` instead of their `podman run` lines.
+- Brand-new DB (no `kong-admin` route yet, so `kong-config.sh` can't log in): run decK in a
+  container that shares Kong's network, where `127.0.0.1:8001` is reachable:
+
+  ```bash
+  cd ~/kong_withDB_install_with_noname_integration_ubuntu_docker/rhel-podman/deck-100
+  sudo podman run --rm --network container:kong docker.io/kong/deck:v1.69.0 \
+    gateway ping --kong-addr http://127.0.0.1:8001
+  ```
+
+  Expected output:
+
+  ```
+  Successfully connected to Kong!
+  Kong version:  3.9.4
+  ```
+
+  Then apply `kong.yaml` the same way (this creates the `kong-admin` route). **Only on a brand-new,
+  empty DB**: on a live gateway this full sync deletes everything not in `kong.yaml`.
+
+  ```bash
+  sudo podman run --rm --network container:kong -v "$PWD":/w:Z \
+    -e DECK_KONG_ADMIN_PASSWORD="$(sudo cat /opt/kong/kong-admin-password)" \
+    docker.io/kong/deck:v1.69.0 gateway sync /w/kong.yaml --kong-addr http://127.0.0.1:8001
+  ```
+
+**Rollback** (re-opens 8001, only in an emergency): the previous container is kept, stopped, as
+`kong-pre-adminlock`:
+
+```bash
+sudo podman stop kong && sudo podman rename kong kong-adminlock
+sudo podman rename kong-pre-adminlock kong && sudo podman start kong
+```
+

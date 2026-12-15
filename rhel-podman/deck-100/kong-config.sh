@@ -9,16 +9,27 @@
 #   ./kong-config.sh restore F  sync a backup file F back into Kong (backs up first)
 #
 # Env overrides:
-#   KONG_ADDR   Admin API (default http://localhost:8001)
+#   KONG_ADDR   Admin API (default http://localhost/kong-admin = the password-protected route;
+#               the real Admin API on .100 is loopback-only inside the container)
+#   KONG_ADMIN_PW_FILE  basic-auth password for user kong-admin (default /opt/kong/kong-admin-password,
+#               read with sudo). Also exported as DECK_KONG_ADMIN_PASSWORD for kong.yaml.
 #   KONG_YAML   config file (default: kong.yaml next to this script)
 #   BACKUP_DIR  where backups go (default ~/kong-backups)
 set -euo pipefail
 
+[ $# -gt 0 ] || { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-KONG_ADDR=${KONG_ADDR:-http://localhost:8001}
+KONG_ADDR=${KONG_ADDR:-http://localhost/kong-admin}
+KONG_ADMIN_PW_FILE=${KONG_ADMIN_PW_FILE:-/opt/kong/kong-admin-password}
 KONG_YAML=${KONG_YAML:-$HERE/kong.yaml}
 BACKUP_DIR=${BACKUP_DIR:-$HOME/kong-backups}
 DECK=(deck --kong-addr "$KONG_ADDR")
+if [ -z "${DECK_KONG_ADMIN_PASSWORD:-}" ]; then
+  DECK_KONG_ADMIN_PASSWORD=$(sudo cat "$KONG_ADMIN_PW_FILE" 2>/dev/null | tr -d '[:space:]') || true
+fi
+[ -n "${DECK_KONG_ADMIN_PASSWORD:-}" ] || { echo "no admin password: set DECK_KONG_ADMIN_PASSWORD or create $KONG_ADMIN_PW_FILE" >&2; exit 1; }
+export DECK_KONG_ADMIN_PASSWORD     # kong.yaml uses it for the kong-admin basic-auth credential
+DECK+=(--headers "Authorization: Basic $(printf 'kong-admin:%s' "$DECK_KONG_ADMIN_PASSWORD" | base64 -w0)")
 
 command -v deck >/dev/null || { echo "deck not installed: see the deck-yaml-config doc next to this folder" >&2; exit 1; }
 
@@ -56,5 +67,5 @@ case ${1:-} in
   backup)   backup ;;
   restore)  [ -f "${2:-}" ] || { echo "usage: $0 restore <backup.yaml>" >&2; exit 2; }
             sync_file "$2" "${3:-}" ;;
-  *)        sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *)        sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
