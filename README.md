@@ -9,27 +9,28 @@ which targets Rocky Linux (RHEL-family) with rootful Podman. This repo adds:
 
 ## Gateways
 
-| Host | Platform | Built with | Config (source of truth) |
-|---|---|---|---|
-| **192.168.1.91** (`ubuntu-1`) | Ubuntu 24.04.5 + Docker 29.1.3 | [`ubuntu-docker/kong-ubuntu-docker.md`](ubuntu-docker/kong-ubuntu-docker.md) | [`ubuntu-docker/deck/kong.yaml`](ubuntu-docker/deck/kong.yaml) |
-| **192.168.1.100** (`hv-rocky-linux-3`) | Rocky Linux 9.8 + Podman 5.8.2 | [`kong.md`](kong.md) + Noname, converted to YAML + Noname image on 10-30 ([`rhel-podman/kong-rhel-100.md`](rhel-podman/kong-rhel-100.md)) | [`rhel-podman/deck-100/kong.yaml`](rhel-podman/deck-100/kong.yaml) |
-| **192.168.1.103** (`hv-rocky-linux-6`) | Rocky Linux 10.2 + Podman 5.8.2 | [`kong.md`](kong.md) (notes: [`rhel-podman/kong-rhel-103-deployment.md`](rhel-podman/kong-rhel-103-deployment.md)) | [`rhel-podman/deck/kong.yaml`](rhel-podman/deck/kong.yaml) |
+| Host | Status | Platform | Built with | Config (source of truth) |
+|---|---|---|---|---|
+| **192.168.1.91** (`ubuntu-1`) | **Retired** (12-2026): no Kong on this host any more, now a Kubernetes cluster | Ubuntu 24.04.5 + Docker 29.1.3 | [`ubuntu-docker/kong-ubuntu-docker.md`](ubuntu-docker/kong-ubuntu-docker.md) | [`ubuntu-docker/deck/kong.yaml`](ubuntu-docker/deck/kong.yaml) |
+| **192.168.1.100** (`hv-rocky-linux-3`) | **Live**, the only Kong gateway | Rocky Linux 9.8 + Podman 5.8.2 | [`kong.md`](kong.md) + Noname, converted to YAML + Noname image on 10-30 ([`rhel-podman/kong-rhel-100.md`](rhel-podman/kong-rhel-100.md)) | [`rhel-podman/deck-100/kong.yaml`](rhel-podman/deck-100/kong.yaml) |
+| **192.168.1.103** (`hv-rocky-linux-6`) | **Retired** (12-2026): host offline | Rocky Linux 10.2 + Podman 5.8.2 | [`kong.md`](kong.md) (notes: [`rhel-podman/kong-rhel-103-deployment.md`](rhel-podman/kong-rhel-103-deployment.md)) | [`rhel-podman/deck/kong.yaml`](rhel-podman/deck/kong.yaml) |
 
 **Admin API on .100 is locked (2026-12-14):** loopback-only inside the container, port 8001 not
 published, admin only through the password-protected `/kong-admin` route
 ([details](rhel-podman/kong-rhel-100.md#admin-api-lockdown-2026-12-14)). An open `:8001` was
 reachable via SSRF. Don't publish 8001 on a gateway that apps or the internet can reach.
 
-All three run Kong 3.6.1 in DB mode (Postgres 16), proxy on `:80` and Admin API on `:8001`,
-with the same 9 services / 9 routes / 9 rate limits. Each gateway has **its own
-`kong.yaml`**, so a change applied on one does not touch the others.
+**.91 and .103 are retired.** Their guides and `kong.yaml` files are kept as a record and as
+install guides; nothing in them is running. Only **.100** is live (Kong 3.9.4 in DB mode,
+Postgres 16, proxy on `:80`). When the three were built they ran Kong 3.6.1 with the same
+9 services / 9 routes / 9 rate limits, each with **its own `kong.yaml`**.
 
 **Noname runs on .100 only.** It uses Noname's **custom-image** method: Kong runs from
-`kong-noname:3.6-5.0.1-src4` ([`noname-image/Dockerfile`](noname-image/Dockerfile)) with
+`kong-noname:3.9.4-5.0.1-src5` ([`noname-image/Dockerfile`](noname-image/Dockerfile)) with
 `KONG_LUA_SSL_TRUSTED_CERTIFICATE=system` (required, or no traffic reaches Noname: see
 [`rhel-podman/kong-rhel-100.md`](rhel-podman/kong-rhel-100.md#fix-later-on-2026-10-30-no-traffic-reaching-noname)), and the
-plugin is turned on by `- name: nonamesecurity` in `deck-100/kong.yaml`. .91 and .103 run
-the stock `kong:3.6` image without Noname.
+plugin is turned on by `- name: nonamesecurity` in `deck-100/kong.yaml`. .91 and .103 (now
+retired) ran the stock `kong:3.6` image without Noname.
 
 ## Changing config (both hosts)
 
