@@ -22,7 +22,7 @@ touched.
 
 | | Before | After |
 |---|---|---|
-| Kong image | `docker.io/library/kong:3.6` | **`localhost/kong-noname:3.6-5.0.1`** (built from `kong:3.6` + plugin v5.0.1); since the fix below, **`3.6-5.0.1-src4`** |
+| Kong image | `docker.io/library/kong:3.6` | **`localhost/kong-noname:3.6-5.0.1`** (built from `kong:3.6` + plugin v5.0.1); since the fix below, **`3.6-5.0.1-src4`**. **Current (2026-12-22): `localhost/kong-noname:3.9.4-5.0.3-src1`**, see [Plugin 5.0.3](#plugin-503--new-michaelc-lab-integration-2026-12-22) |
 | Plugin code | bind mount `/opt/kong/plugins/nonamesecurity` → container (`:ro`) | **inside the image**, no mounts |
 | `KONG_PLUGINS` | `bundled,nonamesecurity` | same |
 | Config changes | curl against the Admin API | **edit `deck-100/kong.yaml` → `./kong-config.sh apply`** |
@@ -169,9 +169,10 @@ about 70 s, and a normal switch took about 10 s.
 
 | Path | What |
 |---|---|
-| `~/kong-noname-build/` | image build folder: Dockerfile + plugin files (**source key**, mode 700) |
+| `~/kong-noname-build-5.0.3/` | **current** image build folder: Dockerfile + plugin 5.0.3 (michaelc-lab **source key**, mode 700) |
+| `~/kong-noname-build/` | previous build folder, plugin 5.0.1 / mikec-lab (**source key**), kept for rollback |
 | `/opt/kong/plugins/nonamesecurity/` | the old mount source. No longer used by the container, kept for rollback |
-| `~/noname-security-kong-policy/` | the unzipped vendor download: current profile (source index 4), v5.0.1 |
+| `~/noname-security-kong-policy/` | an older unzipped vendor download (source index 4, v5.0.1), superseded |
 | `~/kong-backups/nonamesecurity-src3-*` | the previous profile's plugin folder (**source key**) |
 | `/opt/kong/kong-db-password` | Postgres password (root, 600) |
 | `~/kong-backups/` | decK dumps, one before every apply (**contain the source key**) |
@@ -179,6 +180,35 @@ about 70 s, and a normal switch took about 10 s.
 | `~/kong_withDB_install_with_noname_integration_ubuntu_docker/` | this repo, which the YAML is applied from |
 
 Never push the `kong-noname` image, and never commit the plugin folder or the backups.
+
+## Plugin 5.0.3 + new michaelc-lab integration (2026-12-22)
+
+New integration profile: engine `https://michaelc-lab.nonamesec.com/engine`, source type 7,
+index 1, new source key, plugin **5.0.3** (was 5.0.1 → `mikec-lab`). Kong stayed 3.9.4.
+
+1. Built `localhost/kong-noname:3.9.4-5.0.3-src1` from `~/kong-noname-build-5.0.3` (same
+   Dockerfile, new `kong/plugins/` folders from the zip). When copying from a Mac, use
+   `COPYFILE_DISABLE=1` or delete the `._*` AppleDouble files before building.
+2. Backups: `~/kong-backups/pre-5.0.3-20261222-131940/` (pg_dump + `podman inspect`) and a decK dump.
+3. Recreated `kong` with the same flags plus the healthcheck:
+   `sudo podman run -d --name kong --network kongnet --restart unless-stopped -p 80:8000 --env-file /opt/kong/kong.env --health-cmd "kong health" --health-interval 10s --health-timeout 10s --health-retries 10 <image>`.
+   The old container is kept stopped as `kong-5.0.1-old`.
+4. **The new image alone changes nothing.** In DB mode the plugin row in Postgres holds every
+   `schema.lua` default from when the plugin was created (key, engine URL, version). The 3 changed
+   fields (`NN_ENGINE_URL`, `NN_SOURCE_KEY`, `NN_VERSION`) were PATCHed on the plugin through `/kong-admin`.
+5. **Then restart Kong.** The plugin caches one sender per `source_type:source_index` in each worker
+   (`handler.lua`). A PATCH that keeps type 7 / index 1 is not picked up by running workers: they
+   kept sending to the old engine with the old key, with no errors. `sudo podman restart kong`
+   rebuilt it. To check which engine Kong really talks to:
+   `sudo nsenter -t "$(sudo podman inspect kong --format '{{.State.Pid}}')" -n ss -tn '( dport = :443 )'`
+   and compare with `getent ahostsv4 michaelc-lab.nonamesec.com`. (The plugin's debug messages are
+   `info` level, so they're hidden at Kong's default `notice`.)
+6. `deck-100/kong.yaml` was re-synced to the live gateway the same day. It had drifted: old
+   `*.cropseyitsolutions.com` hosts, retired `.99`/k8s backends, no `*-mikec` routes, no litellm.
+   decK diff afterwards: only an inert leftover consumer `pentest-writecheck-161`.
+
+Rollback: `sudo podman stop kong && sudo podman rename kong kong-5.0.3 && sudo podman rename kong-5.0.1-old kong && sudo podman start kong`,
+then PATCH the 3 fields back (Postgres is shared) and restart Kong.
 
 ## Admin API lockdown (2026-12-14)
 

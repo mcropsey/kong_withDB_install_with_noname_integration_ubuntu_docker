@@ -1,4 +1,6 @@
-# Kong gateway config — THE SOURCE OF TRUTH for 192.168.1.100 (Rocky Linux 9 + Podman, Noname enabled).
+# Kong gateway config — THE SOURCE OF TRUTH for 192.168.1.100 (Rocky Linux 9 + rootful Podman, Noname enabled).
+# Re-synced from the live gateway 2026-12-22 (the file had drifted: old *.cropseyitsolutions.com hosts,
+# retired k8s/.99 backends, missing *-mikec routes and litellm).
 #
 # Apply with:   ./kong-config.sh diff     (preview)
 #               ./kong-config.sh apply    (backup live state, then sync)
@@ -7,13 +9,16 @@
 # file (services, routes, plugins, consumers, ...) is DELETED on apply.
 # Don't make changes with curl against the Admin API any more; put them here.
 #
+# Every app has two hostnames: <app>.cropseyit.com and <app>-mikec.cropseyit.com (same backend).
+# Backends: vulnerable apps on .101 (Docker host ports), Jenkins + LiteLLM on .100 itself.
+#
 # Only non-default fields are listed. Kong fills in the rest (read_timeout 60000,
 # retries 5, protocols [http, https], ...). How-to: ../kong-rhel-100.md
 _format_version: "3.0"
 
 services:
 
-# --- crapi-app: crapi.cropseyitsolutions.com -> 192.168.1.101:8888
+# --- crapi-app: crapi.cropseyit.com, crapi-mikec.cropseyit.com -> 192.168.1.101:8888
 - name: crapi-app
   protocol: http
   host: 192.168.1.101
@@ -21,21 +26,27 @@ services:
   connect_timeout: 60000
   routes:
   - name: crapi-root
-    hosts: [crapi.cropseyitsolutions.com]
+    hosts: [crapi.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: crapi-root-mikec
+    hosts: [crapi-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
   plugins:
+  # rate limiting is OFF for crAPI (traffic generators + learning warmup push past 1000/min)
   - name: rate-limiting
+    enabled: false
     config:
-      minute: 1000
-      hour: 20000
+      minute: 20000
       policy: local
       limit_by: ip
       fault_tolerant: true
       hide_client_headers: false
 
-# --- crapi-mail: mail.cropseyitsolutions.com -> 192.168.1.101:8025
+# --- crapi-mail: mail.cropseyit.com, mail-mikec.cropseyit.com -> 192.168.1.101:8025 (crAPI MailHog)
 - name: crapi-mail
   protocol: http
   host: 192.168.1.101
@@ -43,21 +54,27 @@ services:
   connect_timeout: 60000
   routes:
   - name: crapi-mailhog
-    hosts: [mail.cropseyitsolutions.com]
+    hosts: [mail.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: crapi-mailhog-mikec
+    hosts: [mail-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
   plugins:
+  # rate limiting is OFF for crAPI (traffic generators + learning warmup push past 1000/min)
   - name: rate-limiting
+    enabled: false
     config:
-      minute: 1000
-      hour: 20000
+      minute: 20000
       policy: local
       limit_by: ip
       fault_tolerant: true
       hide_client_headers: false
 
-# --- dvga: dvga.cropseyitsolutions.com -> 192.168.1.101:5013
+# --- dvga: dvga.cropseyit.com, dvga-mikec.cropseyit.com -> 192.168.1.101:5013
 - name: dvga
   protocol: http
   host: 192.168.1.101
@@ -65,7 +82,12 @@ services:
   connect_timeout: 60000
   routes:
   - name: dvga-root
-    hosts: [dvga.cropseyitsolutions.com]
+    hosts: [dvga.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: dvga-root-mikec
+    hosts: [dvga-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -79,7 +101,7 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
-# --- jenkins: jenkins.cropseyitsolutions.com -> 192.168.1.100:8080
+# --- jenkins: jenkins.cropseyit.com, jenkins-mikec.cropseyit.com -> 192.168.1.100:8080
 - name: jenkins
   protocol: http
   host: 192.168.1.100
@@ -87,7 +109,12 @@ services:
   connect_timeout: 60000
   routes:
   - name: jenkins-root
-    hosts: [jenkins.cropseyitsolutions.com]
+    hosts: [jenkins.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: jenkins-root-mikec
+    hosts: [jenkins-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -101,29 +128,7 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
-# --- juice-nomon: juice-nomon.cropseyitsolutions.com -> 192.168.1.99:30300
-- name: juice-nomon
-  protocol: http
-  host: 192.168.1.99
-  port: 30300
-  connect_timeout: 60000
-  routes:
-  - name: juice-nomon-root
-    hosts: [juice-nomon.cropseyitsolutions.com]
-    paths: [/]
-    strip_path: false
-    preserve_host: true
-  plugins:
-  - name: rate-limiting
-    config:
-      minute: 1000
-      hour: 20000
-      policy: local
-      limit_by: ip
-      fault_tolerant: true
-      hide_client_headers: false
-
-# --- juice-shop: juice.cropseyitsolutions.com -> 192.168.1.101:3000
+# --- juice-shop: juice.cropseyit.com, juice-mikec.cropseyit.com -> 192.168.1.101:3000
 - name: juice-shop
   protocol: http
   host: 192.168.1.101
@@ -131,7 +136,12 @@ services:
   connect_timeout: 60000
   routes:
   - name: juice-root
-    hosts: [juice.cropseyitsolutions.com]
+    hosts: [juice.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: juice-root-mikec
+    hosts: [juice-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -145,15 +155,20 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
-# --- k8s: k8s.cropseyitsolutions.com -> 192.168.1.75:80
-- name: k8s
+# --- litellm-mikec: litellm.cropseyit.com, litellm-mikec.cropseyit.com -> 192.168.1.100:4000 (LiteLLM proxy on this host)
+- name: litellm-mikec
   protocol: http
-  host: 192.168.1.75
-  port: 80
+  host: 192.168.1.100
+  port: 4000
   connect_timeout: 60000
   routes:
-  - name: k8s-root
-    hosts: [k8s.cropseyitsolutions.com]
+  - name: litellm-root
+    hosts: [litellm.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: litellm-root-mikec
+    hosts: [litellm-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -167,15 +182,20 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
-# --- notes: notes.cropseyitsolutions.com -> 192.168.1.98:8000
+# --- notes: notes.cropseyit.com, notes-mikec.cropseyit.com -> 192.168.1.101:8000 (VNotes)
 - name: notes
   protocol: http
-  host: 192.168.1.98
+  host: 192.168.1.101
   port: 8000
   connect_timeout: 60000
   routes:
   - name: notes-root
-    hosts: [notes.cropseyitsolutions.com]
+    hosts: [notes.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: notes-root-mikec
+    hosts: [notes-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -189,15 +209,20 @@ services:
       fault_tolerant: true
       hide_client_headers: false
 
-# --- vampi: vampi.cropseyitsolutions.com -> 192.168.1.99:30500
+# --- vampi: vampi.cropseyit.com, vampi-mikec.cropseyit.com -> 192.168.1.101:5000
 - name: vampi
   protocol: http
-  host: 192.168.1.99
-  port: 30500
+  host: 192.168.1.101
+  port: 5000
   connect_timeout: 60000
   routes:
   - name: vampi-root
-    hosts: [vampi.cropseyitsolutions.com]
+    hosts: [vampi.cropseyit.com]
+    paths: [/]
+    strip_path: false
+    preserve_host: true
+  - name: vampi-root-mikec
+    hosts: [vampi-mikec.cropseyit.com]
     paths: [/]
     strip_path: false
     preserve_host: true
@@ -240,7 +265,11 @@ consumers:
 # Global plugins (every request through this gateway).
 plugins:
 # Noname API Security. The CODE comes from the kong-noname:<kong>-<plugin> image
-# (KONG_PLUGINS=bundled,nonamesecurity). Its settings live in schema.lua inside that image + the API
-# Security UI, so no config: here. Remove this entry and apply BEFORE switching the
-# container back to the stock kong:3.6 image. See ../noname-kong-install-rhel.md
+# (KONG_PLUGINS=bundled,nonamesecurity; now localhost/kong-noname:3.9.4-5.0.3-src1, michaelc-lab
+# integration). Its settings live in schema.lua inside that image + the API Security UI, so no
+# config: here. DB mode stores schema.lua defaults in Postgres when the plugin is created, and the
+# plugin caches its sender per source type:index: after a new image with a new key/engine, PATCH
+# the changed NN_* fields (or delete + re-apply this entry) and then RESTART kong.
+# Remove this entry and apply BEFORE switching the container back to a stock kong image.
+# See ../noname-kong-install-rhel.md
 - name: nonamesecurity
