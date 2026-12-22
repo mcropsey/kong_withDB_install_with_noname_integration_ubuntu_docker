@@ -1,5 +1,14 @@
 # Kong on 192.168.1.100 (Rocky Linux 9.8 + rootful Podman) — YAML config + Noname image
 
+> **CURRENT SETUP (since 2026-12-22): DB-LESS.** Kong reads one file. Everything below the
+> [DB-less section](#db-less-since-2026-12-22) is the history of the DB-mode/decK setup it replaced.
+>
+> ```bash
+> sudo vi /opt/kong/kong.yml        # edit (spaces, never Tab)
+> /opt/kong/kong-apply.sh check     # optional: check only, changes nothing
+> /opt/kong/kong-apply.sh           # check, back up, reload Kong (no downtime), verify
+> ```
+
 **192.168.1.100** (`hv-rocky-linux-3`) is the gateway that **runs Noname**. It was built
 earlier with the original guides ([`../kong.md`](../kong.md) +
 [`../noname_kong_install.md`](../noname_kong_install.md)): DB mode, plugin code mounted from
@@ -17,6 +26,30 @@ touched.
 > **Admin API is locked (2026-12-14).** Port `8001` is **not** reachable from the network any
 > more. Use `./kong-config.sh` (it logs in for you) or the `/kong-admin` route with the
 > password. Steps and why: [Admin API lockdown](#admin-api-lockdown-2026-12-14).
+
+## DB-less (since 2026-12-22)
+
+Converted from DB mode + decK so that changes are just "edit one YAML file, run one script".
+
+| | Now |
+|---|---|
+| Mode | `KONG_DATABASE=off`, config from `KONG_DECLARATIVE_CONFIG=/etc/kong/declarative/kong.yml` |
+| The file you edit | **`/opt/kong/kong.yml`** (root, 644: `sudo vi`). Repo copy: [`dbless-100/kong.yml`](dbless-100/kong.yml) |
+| What Kong reads | `/opt/kong/active/kong.yml`, mounted read-only at `/etc/kong/declarative/`. Only `kong-apply.sh` writes it, after validating, so a broken edit never reaches Kong, not even at reboot |
+| Apply | [`/opt/kong/kong-apply.sh`](dbless-100/kong-apply.sh): `kong config parse` in a throwaway container of the same image → backup to `/opt/kong/backups/` → copy to `active/` → `kong reload` → waits until Kong is healthy **and** `/status` reports a new `configuration_hash`, else puts the previous file back. Comment-only edits are detected (parsed YAML compared) and need no reload. `restore <backup.yml>` loads an older copy |
+| Env | `/opt/kong/kong-dbless.env` (root 600, no secrets; repo copy [`dbless-100/kong-dbless.env`](dbless-100/kong-dbless.env)). Same trusted-IP / X-Forwarded-For settings as before |
+| Container | `sudo podman run -d --name kong --network kongnet --restart unless-stopped -p 80:8000 --env-file /opt/kong/kong-dbless.env -v /opt/kong/active:/etc/kong/declarative:ro --health-cmd "kong health" --health-interval 10s --health-timeout 10s --health-retries 10 localhost/kong-noname:3.9.4-5.0.3-src1` |
+| Admin API | loopback-only inside the container, **no route to it at all** (the `/kong-admin` route, its consumer and password were decK-only and are gone). DB-less Kong also refuses entity writes. Read it from the host with `sudo nsenter -t "$(sudo podman inspect kong --format '{{.State.Pid}}')" -n curl -s 127.0.0.1:8001/routes` |
+| Noname | global `- name: nonamesecurity`, no `config:`. Engine URL and key come from `schema.lua` in the image **on every load**, so the DB-mode stored-config/PATCH problem is gone. New plugin zip: build a new image tag, recreate the container with it (same command), done |
+
+Why the extra `active/` copy instead of mounting `/opt/kong/kong.yml` directly: vim and `sed -i`
+save by writing a new file, and a single-file bind mount keeps showing the container the old one.
+
+**Rollback to DB mode** (Postgres `kong-db` was left running, untouched, with the full config):
+`sudo podman stop kong && sudo podman rename kong kong-dbless && sudo podman rename kong-dbmode kong && sudo podman update --restart unless-stopped kong && sudo podman start kong`.
+`kong-dbmode` and `kong-5.0.1-old` are set to `--restart no` so they can't grab port 80 at boot.
+
+[`deck-100/`](deck-100/) and `kong-config.sh` are **retired**: decK can't write to a DB-less Kong.
 
 ## Before → after
 
